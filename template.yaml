@@ -1,0 +1,70 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Transform: AWS::Serverless-2016-10-31
+Description: PlayWindow API — FastAPI on Lambda behind API Gateway (HTTP API)
+
+Parameters:
+  DataGovInApiKey:
+    Type: String
+    NoEcho: true
+    Default: ""
+  BedrockModelId:
+    Type: String
+    Default: anthropic.claude-opus-5-5
+  AllowedOrigin:
+    Type: String
+    Default: "*"
+
+Resources:
+  PlansTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - { AttributeName: user_id, AttributeType: S }
+        - { AttributeName: id, AttributeType: S }
+      KeySchema:
+        - { AttributeName: user_id, KeyType: HASH }
+        - { AttributeName: id, KeyType: RANGE }
+
+  DatasetBucket:
+    Type: AWS::S3::Bucket
+    Properties:
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        BlockPublicPolicy: true
+        IgnorePublicAcls: true
+        RestrictPublicBuckets: true
+
+  ApiFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: backend/
+      Handler: lambda_handler.handler
+      Runtime: python3.13
+      MemorySize: 512
+      Timeout: 29
+      Environment:
+        Variables:
+          PLANS_TABLE: !Ref PlansTable
+          ARCHIVE_BUCKET: !Ref DatasetBucket
+          BEDROCK_ENABLED: "true"
+          BEDROCK_MODEL_ID: !Ref BedrockModelId
+          DATA_GOV_IN_API_KEY: !Ref DataGovInApiKey
+          CORS_ORIGINS: !Ref AllowedOrigin
+      Policies:
+        - DynamoDBCrudPolicy: { TableName: !Ref PlansTable }
+        - S3WritePolicy: { BucketName: !Ref DatasetBucket }
+        - Statement:
+            - Effect: Allow
+              Action: [bedrock:InvokeModel, bedrock:InvokeModelWithResponseStream]
+              Resource: "*"
+      Events:
+        Api:
+          Type: HttpApi
+          Properties:
+            Path: /{proxy+}
+            Method: ANY
+
+Outputs:
+  ApiUrl:
+    Value: !Sub "https://${ServerlessHttpApi}.execute-api.${AWS::Region}.amazonaws.com"
