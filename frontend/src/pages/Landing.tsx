@@ -1,4 +1,4 @@
-import { ArrowRight, BarChart3, Brain, CloudSun, Gauge, GitCompare, MapPinned, ShieldCheck, Sparkles, Wind } from 'lucide-react'
+import { ArrowRight, BarChart3, Brain, CloudFog, CloudSun, Gauge, GitCompare, MapPinned, ShieldCheck, Snowflake, Sparkles, Sunrise, Wind } from 'lucide-react'
 import { Link } from 'react-router-dom'
 import { ConfidenceBadge, ScoreRing } from '../components/ui'
 import { ACTIVITIES } from '../lib/activities'
@@ -29,7 +29,7 @@ export default function Landing() {
         <div className="mx-auto grid max-w-7xl items-center gap-14 px-4 pb-20 pt-16 sm:px-6 lg:grid-cols-[1.1fr_1fr] lg:pt-24">
           <div className="fade-up">
             <span className="chip bg-white/80 text-ink-700 ring-1 ring-ink-100">
-              <Wind className="h-3.5 w-3.5 text-emerald-500" /> Weather + air-quality intelligence for Delhi NCR
+              <Snowflake className="h-3.5 w-3.5 text-sky-500" /> Built for Delhi NCR’s winter: smog, fog and cold mornings
             </span>
             <h1 className="mt-6 text-4xl font-extrabold leading-[1.05] tracking-tight text-ink-950 sm:text-6xl">
               Your outdoor activity.
@@ -47,7 +47,7 @@ export default function Landing() {
                 See today’s conditions
               </Link>
             </div>
-            <p className="mt-6 text-xs text-ink-400">Free · No sign-up · Live Open-Meteo forecasts · Sources shown on every number</p>
+            <p className="mt-6 text-xs text-ink-400">Free · Sign-up optional · Live Open-Meteo forecasts · Sources shown on every number</p>
           </div>
 
           {/* Example preview */}
@@ -82,6 +82,27 @@ export default function Landing() {
               ))}
               <p className="mt-4 text-[11px] text-ink-400">Example layout with made-up values. Real plans use live forecasts.</p>
             </div>
+          </div>
+        </div>
+      </section>
+
+      {/* Winter */}
+      <section className="mx-auto max-w-7xl px-4 pb-4 sm:px-6">
+        <div className="overflow-hidden rounded-[2rem] bg-gradient-to-br from-ink-900 via-ink-800 to-sky-900 p-8 text-white sm:p-12">
+          <div className="label text-sky-300">Why winter is hard</div>
+          <h2 className="mt-2 max-w-3xl text-3xl font-extrabold tracking-tight">In Delhi’s winter, <span className="text-emerald-300">when</span> you go out matters as much as whether you go.</h2>
+          <div className="mt-8 grid gap-4 md:grid-cols-3">
+            {[
+              { icon: Wind, title: 'Smog builds overnight', text: 'Cold, still air traps pollution near the ground. Particulate levels often swing widely within a single day, so a few hours can make a real difference.' },
+              { icon: CloudFog, title: 'Fog and cold mornings', text: 'Early hours can be foggy and feel near-freezing. PlayWindow flags low visibility and cold slots instead of hiding them in a number.' },
+              { icon: Sunrise, title: 'Short days', text: 'With late sunrises and early sunsets, daylight is scarce. Cricket and football slots in the dark are marked down automatically.' },
+            ].map(({ icon: Icon, title, text }) => (
+              <div key={title} className="rounded-3xl bg-white/10 p-6 ring-1 ring-white/10">
+                <Icon className="h-6 w-6 text-sky-300" />
+                <h3 className="mt-4 font-bold">{title}</h3>
+                <p className="mt-2 text-sm leading-relaxed text-ink-100/90">{text}</p>
+              </div>
+            ))}
           </div>
         </div>
       </section>

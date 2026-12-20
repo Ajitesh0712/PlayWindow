@@ -4,6 +4,10 @@
 
 PlayWindow tells you *when* and *where* to do an outdoor activity in Delhi NCR. It doesn't just show weather and AQI. It scores every candidate time slot at up to three locations with a transparent, activity-specific engine, ranks them, explains each ranking, and rates how far to trust the data.
 
+**Built for winter.** In Delhi NCR's winter, smog builds up overnight, mornings can be foggy and near-freezing, and daylight is short. Students, runners, cyclists and weekend cricketers have to guess when it's reasonable to go out. PlayWindow compares the hours and places for them, flags fog, cold and darkness, and explains its pick.
+
+**Runs on AWS:** Lambda, API Gateway, DynamoDB, Cognito, Bedrock and S3 (plus optional CloudFront), all defined in one AWS SAM template and deployed with `./deploy.sh`. See [DEPLOY.md](DEPLOY.md).
+
 ## Quick start
 
 Requirements: Python 3.11+ and Node 20+.
@@ -31,6 +35,8 @@ Run the engine tests:
 ```bash
 cd backend && .venv/bin/python -m pytest -q
 ```
+
+15 tests cover slot generation, scoring rules, confidence, and Cognito token verification.
 
 ## What's in it
 
@@ -103,24 +109,32 @@ To turn it on, set `BEDROCK_ENABLED=true` and `AWS_REGION`, and have AWS credent
 | GET | `/api/geocode?q` | NCR location search |
 | POST | `/api/recommendations` | `{activity, duration_hours, date, time_window, locations[≤3], demo?}` → ranked slots, breakdown, confidence |
 | POST | `/api/explanations` | `{recommendation, mode}` → explanation text and which generator produced it |
-| GET/POST | `/api/plans` | List or save plans (scoped by the `X-User-Id` header) |
+| GET/POST | `/api/plans` | List or save plans (Cognito user if signed in, else the `X-User-Id` browser id) |
 | DELETE | `/api/plans/{id}` | Delete a plan |
-| GET | `/api/health`, `/api/activities` | Integration status, activity profiles |
+| GET | `/api/me` | Whether the caller is signed in (Cognito) |
+| GET | `/api/health`, `/api/activities` | Runtime and integration status, activity profiles |
 
 Upstream failures return `502` with `{error, source, message}`. Validation problems return `422` with a readable message. Responses are cached on disk with TTLs, and expired copies are served as `stale` if the upstream API is down.
 
-## AWS deployment
+## AWS architecture
 
-- `backend/lambda_handler.py` wraps the FastAPI app with Mangum for Lambda + API Gateway.
-- `template.yaml` (AWS SAM) creates the Lambda, an HTTP API, a DynamoDB plans table (`user_id` + `id`) and a private S3 bucket for archiving the raw datasets each recommendation used.
-
-```bash
-sam build && sam deploy --guided
+```
+Browser ──HTTPS──► Amazon API Gateway (HTTP API) ──► AWS Lambda (FastAPI + Mangum, arm64)
+                                                    ├─ serves the React site and /api/*
+                                                    ├─► Amazon DynamoDB   saved plans
+                                                    ├─► Amazon Bedrock    Claude explanations
+                                                    ├─► Amazon S3         raw dataset archive
+                                                    ├─► Amazon Cognito    verifies sign-in tokens (JWKS)
+                                                    └─► Open-Meteo / OpenStreetMap / CPCB (external data)
 ```
 
-Then build the frontend with `VITE_API_BASE=<ApiUrl>` and host `frontend/dist` (for example on S3 + CloudFront). Before relying on Bedrock in production, check that the IAM actions in `template.yaml` match the Bedrock endpoint your account uses.
+Optional: `ENABLE_CLOUDFRONT=true ./deploy.sh` hosts the site on S3 + CloudFront instead, with `/api/*` routed to API Gateway. New AWS accounts must first be verified by AWS Support before they can create CloudFront distributions, which is why it's off by default.
 
-**Authentication.** Saved plans are currently scoped to an anonymous per-browser id (`X-User-Id`). To add Amazon Cognito, put a JWT authorizer on the HTTP API and read the user id from the token's `sub` claim instead of the header (`main._uid`).
+- **AWS SAM** ([`template.yaml`](template.yaml)) defines every resource. [`deploy.sh`](deploy.sh) builds the website and a Linux/arm64 Lambda package that contains it (no Docker), then deploys the stack and prints the live URL. [`scripts/destroy.sh`](scripts/destroy.sh) removes it all.
+- **Sign-in (Amazon Cognito + AWS Amplify).** Sign-up and sign-in are optional. Signed-in users' plans are stored under `cognito:<sub>`. The browser sends the Cognito ID token in an `X-Id-Token` header (CloudFront forwards custom headers when it's enabled), and the backend verifies its signature, issuer, audience, expiry and `token_use` against the user pool's public keys ([`services/auth.py`](backend/app/services/auth.py)). Anonymous visitors still work, using a per-browser id.
+- The site footer shows live status from `/api/health`: *Running on AWS · Lambda region · Plans in DynamoDB · Bedrock · Cognito*.
+
+Full walkthrough: [DEPLOY.md](DEPLOY.md).
 
 ## Project layout
 
@@ -135,8 +149,19 @@ frontend/src/
   pages/                   Landing, Dashboard, Plan, Results, Explore, Plans
   components/              Layout, LocationPicker, maps, SlotParts, ui
   lib/                     api client, types, formatting, activities
-template.yaml              AWS SAM
+template.yaml              AWS SAM (Lambda, API Gateway, DynamoDB, Cognito, S3, IAM, optional CloudFront)
+deploy.sh                  one-command build + deploy
+scripts/destroy.sh         tear everything down
+DEPLOY.md                  step-by-step AWS guide
 ```
+
+## Credits
+
+- Weather and air-quality data: [Open-Meteo](https://open-meteo.com/) (CC BY 4.0), using Copernicus CAMS air-quality forecasts.
+- Maps and places: © [OpenStreetMap](https://www.openstreetmap.org/copyright) contributors (ODbL), via the Overpass API.
+- Station data: [CPCB](https://airquality.cpcb.gov.in/) via [data.gov.in](https://data.gov.in/) (Government Open Data License – India), when a key is configured.
+- Open-source libraries: FastAPI, Mangum, Pydantic, httpx, PyJWT, React, Vite, Tailwind CSS, Recharts, Leaflet, react-leaflet, Lucide, AWS Amplify, AWS SAM, Boto3, and the Anthropic Python SDK.
+- AI coding tools: **Claude Code** (Anthropic) was used to help write this project.
 
 ## Known limitations
 

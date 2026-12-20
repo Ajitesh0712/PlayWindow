@@ -6,11 +6,13 @@ import { ConfidenceBadge, ErrorState, ScoreRing, Skeleton } from '../components/
 import { activityMeta } from '../lib/activities'
 import { api } from '../lib/api'
 import { dayLabel, fmt, localISODate } from '../lib/format'
+import { useAuth } from '../lib/auth'
 import { saveRequest } from '../lib/session'
 import type { SavedPlan } from '../lib/types'
 
 export default function Plans() {
   const nav = useNavigate()
+  const auth = useAuth()
   const [plans, setPlans] = useState<SavedPlan[] | null>(null)
   const [backend, setBackend] = useState('')
   const [error, setError] = useState<string | null>(null)
@@ -27,7 +29,9 @@ export default function Plans() {
         setBackend(r.backend)
       })
       .catch((e) => setError(e.message))
-  }, [])
+    // reload when the signed-in user changes
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [auth.email])
   useEffect(load, [load])
 
   const now = localISODate() + 'T' + String(new Date().getHours()).padStart(2, '0') + ':00'
@@ -69,7 +73,13 @@ export default function Plans() {
           <h1 className="mt-1 text-3xl font-extrabold tracking-tight">Saved activity plans</h1>
           <p className="mt-1 text-sm text-ink-500">
             Conditions were captured when you saved. Use “Re-check” for the latest forecast.
-            {backend && <span className="text-ink-400"> · Stored in {backend === 'dynamodb' ? 'DynamoDB' : 'local server storage'} for this browser.</span>}
+            {backend && (
+              <span className="text-ink-400">
+                {' '}· Stored in {backend === 'dynamodb' ? 'Amazon DynamoDB' : 'local server storage'}
+                {auth.email ? ` for ${auth.email}.` : ' for this browser.'}
+              </span>
+            )}
+            {auth.enabled && !auth.email && <span className="text-ink-400"> Sign in to keep plans across devices.</span>}
           </p>
         </div>
         <div className="flex gap-2">

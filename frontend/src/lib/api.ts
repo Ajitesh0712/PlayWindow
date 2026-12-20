@@ -3,6 +3,12 @@ import { getUserId } from './user'
 
 const BASE = import.meta.env.VITE_API_BASE ?? ''
 
+// Set by the auth provider when Cognito is configured; returns a Cognito ID token or null.
+let tokenGetter: () => Promise<string | null> = async () => null
+export function setTokenGetter(fn: () => Promise<string | null>) {
+  tokenGetter = fn
+}
+
 export class ApiError extends Error {
   status: number
   detail: unknown
@@ -27,10 +33,17 @@ function messageFrom(detail: unknown, fallback: string): string {
 
 async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
   let res: Response
+  const token = await tokenGetter()
   try {
     res = await fetch(BASE + path, {
       ...init,
-      headers: { 'Content-Type': 'application/json', 'X-User-Id': getUserId(), ...(init.headers ?? {}) },
+      headers: {
+        'Content-Type': 'application/json',
+        'X-User-Id': getUserId(),
+        // Custom header: CloudFront forwards it to the API (it does not forward Authorization by default).
+        ...(token ? { 'X-Id-Token': token } : {}),
+        ...(init.headers ?? {}),
+      },
     })
   } catch {
     throw new ApiError(0, 'Could not reach the PlayWindow server. Is the backend running?')
@@ -69,7 +82,15 @@ export interface AirResponse {
 
 export interface Health {
   status: string
-  integrations: { bedrock: boolean; cpcb_live: boolean; plans_backend: string; s3_archive: boolean }
+  runtime: { platform: 'aws-lambda' | 'local'; region: string | null }
+  integrations: {
+    bedrock: boolean
+    bedrock_model: string | null
+    cognito: boolean
+    cpcb_live: boolean
+    plans_backend: string
+    s3_archive: boolean
+  }
 }
 
 export const api = {

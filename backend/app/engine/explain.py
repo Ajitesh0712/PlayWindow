@@ -54,6 +54,23 @@ def _reason(key: str, slot: dict[str, Any], profile: ActivityProfile, better: bo
     return key
 
 
+def _absolute(key: str, slot: dict[str, Any]) -> str:
+    m = slot["metrics"]
+    if key == "visibility":
+        vis = m["visibility_m"]
+        return f"visibility is only {_fmt(vis / 1000 if vis is not None else None, ' km', 1)}"
+    if key == "humidity":
+        return f"humidity is {_fmt(m['humidity'], '%')}"
+    if key == "wind":
+        return f"wind is {_fmt(m['wind_speed'], ' km/h')}"
+    if key == "rain":
+        return f"rain chance is {_fmt(m['rain_probability'], '%')}"
+    if key == "air":
+        return f"PM2.5 is {_fmt(m['pm25'], ' µg/m³')} (indicative index {_fmt(m['naqi_indicative'])}, {m['naqi_category'] or 'n/a'})"
+    fl = m["feels_like"] if m["feels_like"] is not None else m["temperature"]
+    return f"it feels like {_fmt(fl, '°C')}"
+
+
 def explain_slot(slot: dict[str, Any], all_slots: list[dict[str, Any]], profile: ActivityProfile, multi_location: bool) -> str:
     n = len(all_slots)
     comps = {k: c for k, c in slot["components"].items() if c["available"] and c["weight"] > 0}
@@ -76,13 +93,14 @@ def explain_slot(slot: dict[str, Any], all_slots: list[dict[str, Any]], profile:
         parts.append("Held back because " + "; ".join(_reason(k, slot, profile, False, all_slots) for k in weaknesses) + ".")
     if low_abs:
         k = low_abs[0]
-        parts.append(f"{comps[k]['label']} is weak across the board: {_reason(k, slot, profile, False, all_slots)}.")
+        parts.append(f"{comps[k]['label']} is weak in every window here: {_absolute(k, slot)}.")
     if not strengths and not weaknesses and not low_abs:
         parts.append("Conditions are close to the average of the other windows.")
     if not slot["daylight"] and profile.needs_daylight:
         parts.append("Part of the slot is outside daylight hours, which lowers the score.")
     for f in slot["flags"][:1]:
-        if "daylight" not in f and "sunrise" not in f:
+        # Daylight is described above; fog and cold are shown as separate notices in the UI.
+        if not any(w in f for w in ("daylight", "sunrise", "darkness", "Fog", "Cold")):
             parts.append(f)
     if slot["missing"]:
         parts.append("Not scored (data unavailable): " + ", ".join(slot["missing"]) + ".")

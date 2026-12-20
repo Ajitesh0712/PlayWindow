@@ -8,10 +8,13 @@ from __future__ import annotations
 
 import logging
 from datetime import date
+from pathlib import Path
 from typing import Literal
 
 from fastapi import FastAPI, Header, HTTPException, Query
+from fastapi.responses import FileResponse, JSONResponse
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.middleware.gzip import GZipMiddleware
 from pydantic import BaseModel, Field, field_validator
 
 from .config import settings
@@ -19,12 +22,13 @@ from .engine import explain as explain_engine
 from .engine.profiles import PROFILES, TIME_WINDOWS
 from .engine.recommender import recommend
 from .engine.scoring import aqi_category, indicative_naqi
-from .services import air_quality, archive, bedrock, places, plans_store, weather
+from .services import air_quality, archive, auth, bedrock, places, plans_store, weather
 from .services.http import UpstreamError
 
 logging.basicConfig(level=logging.INFO, format="%(levelname)s %(name)s: %(message)s")
 
 app = FastAPI(title="PlayWindow API", version="0.1.0", description="Find your best window to go outdoors.")
+app.add_middleware(GZipMiddleware, minimum_size=1024)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=list(settings.cors_origins),
@@ -50,8 +54,14 @@ def _check_coords(lat: float, lon: float):
 def health():
     return {
         "status": "ok",
+        "runtime": {
+            "platform": "aws-lambda" if settings.running_on_lambda else "local",
+            "region": settings.aws_region if settings.running_on_lambda else None,
+        },
         "integrations": {
             "bedrock": bedrock.is_configured(),
+            "bedrock_model": (settings.bedrock_model_id or bedrock.DEFAULT_MODEL_ID) if bedrock.is_configured() else None,
+            "cognito": auth.cognito_enabled(),
             "cpcb_live": bool(settings.data_gov_in_api_key),
             "plans_backend": plans_store.backend_name(),
             "s3_archive": bool(settings.archive_bucket),
@@ -240,24 +250,64 @@ class PlanIn(BaseModel):
     demo: bool = False
 
 
-def _uid(x_user_id: str | None) -> str:
-    if not x_user_id or len(x_user_id) > 64:
-        raise HTTPException(400, "Missing X-User-Id header")
-    return x_user_id
+def _uid(authorization: str | None, x_user_id: str | None, x_id_token: str | None = None) -> str:
+    return auth.resolve_user(_bearer(authorization, x_id_token), x_user_id)["user_id"]
+
+
+def _bearer(authorization: str | None, x_id_token: str | None) -> str | None:
+    # The web app sends the Cognito ID token as X-Id-Token (forwarded by CloudFront);
+    # a standard Authorization: Bearer header works too.
+    return authorization or (f"Bearer {x_id_token}" if x_id_token else None)
+
+
+@app.get("/api/me")
+def me(authorization: str | None = Header(None), x_user_id: str | None = Header(None), x_id_token: str | None = Header(None)):
+    u = auth.resolve_user(_bearer(authorization, x_id_token), x_user_id)
+    return {"signed_in": u["signed_in"], "email": u["email"]}
 
 
 @app.get("/api/plans")
-def get_plans(x_user_id: str | None = Header(None)):
-    return {"plans": plans_store.list_plans(_uid(x_user_id)), "backend": plans_store.backend_name()}
+def get_plans(authorization: str | None = Header(None), x_user_id: str | None = Header(None), x_id_token: str | None = Header(None)):
+    return {"plans": plans_store.list_plans(_uid(authorization, x_user_id, x_id_token)), "backend": plans_store.backend_name()}
 
 
 @app.post("/api/plans", status_code=201)
-def post_plan(body: PlanIn, x_user_id: str | None = Header(None)):
-    return plans_store.create_plan(_uid(x_user_id), body.model_dump())
+def post_plan(body: PlanIn, authorization: str | None = Header(None), x_user_id: str | None = Header(None), x_id_token: str | None = Header(None)):
+    return plans_store.create_plan(_uid(authorization, x_user_id, x_id_token), body.model_dump())
 
 
 @app.delete("/api/plans/{plan_id}", status_code=204)
-def delete_plan(plan_id: str, x_user_id: str | None = Header(None)):
-    if not plans_store.delete_plan(_uid(x_user_id), plan_id):
+def delete_plan(plan_id: str, authorization: str | None = Header(None), x_user_id: str | None = Header(None), x_id_token: str | None = Header(None)):
+    if not plans_store.delete_plan(_uid(authorization, x_user_id, x_id_token), plan_id):
         raise HTTPException(404, "Plan not found")
     return None
+
+
+# ---------------------------------------------------------------------------
+# Website (when the built React app is bundled next to the API, e.g. on Lambda)
+# ---------------------------------------------------------------------------
+
+STATIC_DIR = Path(__file__).resolve().parent.parent / "static"
+
+
+@app.get("/config.json", include_in_schema=False)
+def runtime_config():
+    """Public runtime config for the web app (user pool ids are not secrets)."""
+    cfg: dict = {"aws": {"region": settings.aws_region}}
+    if auth.cognito_enabled():
+        cfg["cognito"] = {"userPoolId": settings.cognito_user_pool_id, "userPoolClientId": settings.cognito_client_id}
+    return JSONResponse(cfg, headers={"Cache-Control": "no-cache"})
+
+
+if STATIC_DIR.is_dir():
+
+    @app.get("/{path:path}", include_in_schema=False)
+    def website(path: str):
+        if path.startswith("api/"):
+            raise HTTPException(404, "Not found")
+        target = (STATIC_DIR / path).resolve()
+        if path and target.is_file() and STATIC_DIR in target.parents:
+            cache = "public, max-age=31536000, immutable" if path.startswith("assets/") else "public, max-age=300"
+            return FileResponse(target, headers={"Cache-Control": cache})
+        # Client-side routes (/plan, /results, …) get the app shell.
+        return FileResponse(STATIC_DIR / "index.html", headers={"Cache-Control": "no-cache"})

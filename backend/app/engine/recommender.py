@@ -4,6 +4,7 @@ No LLM is involved in any calculation here.
 """
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 from statistics import mean
@@ -191,6 +192,11 @@ def score_slot(
         flags.append("Indicative air-quality index is in the 'Very Poor' or worse range.")
     if uv is not None and uv >= 8:
         flags.append("Very high UV expected.")
+    # Winter conditions worth calling out (informational; already reflected in the scores).
+    if vis is not None and vis < 1000:
+        flags.append(f"Fog or dense haze likely: visibility drops to {vis / 1000:.1f} km.")
+    if feels_used is not None and feels_used < 8:
+        flags.append(f"Cold: it feels like {feels_used:.0f}°C, so dress in warm layers.")
 
     hours_ahead = (start - now).total_seconds() / 3600
     station_age = station_age_hours
@@ -291,12 +297,21 @@ def recommend(req: dict[str, Any]) -> dict[str, Any]:
     sources: dict[str, Any] = {}
     location_out = []
     errors = []
-    for loc in locations:
+    def _safe_fetch(loc: Location):
         try:
-            weather, air = _fetch_location_data(loc, days_needed, demo, day)
+            return _fetch_location_data(loc, days_needed, demo, day), None
         except Exception as exc:  # UpstreamError or parse failures
+            return None, exc
+
+    # Fetch every location concurrently (I/O bound) to stay well inside API Gateway's timeout.
+    with ThreadPoolExecutor(max_workers=max(1, len(locations))) as pool:
+        fetched = list(pool.map(_safe_fetch, locations))
+
+    for loc, (data, exc) in zip(locations, fetched):
+        if exc is not None or data is None:
             errors.append({"location_id": loc.id, "location_name": loc.name, "error": str(exc)})
             continue
+        weather, air = data
         sources["weather"] = weather["source"]
         sources["air_quality"] = air["source"]
         w_by_time = {r["time"]: r for r in weather["hourly"]}

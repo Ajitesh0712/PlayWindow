@@ -5,7 +5,9 @@ not ground observations. Every series returned carries that label.
 """
 from __future__ import annotations
 
+from datetime import datetime, timedelta
 from typing import Any
+from zoneinfo import ZoneInfo
 
 from ..config import settings
 from .http import fetch_json_cached
@@ -35,6 +37,14 @@ CURRENT = [
 ]
 
 
+def _date_range(days: int, cap: int) -> dict[str, str]:
+    """Explicit local start/end dates, so cached responses are tied to the calendar
+    day they cover (a "next N days" request made before midnight must not be reused after it)."""
+    today = datetime.now(ZoneInfo(settings.timezone)).date()
+    n = max(1, min(days, cap))
+    return {"start_date": today.isoformat(), "end_date": (today + timedelta(days=n - 1)).isoformat()}
+
+
 def get_forecast(lat: float, lon: float, days: int = 4) -> dict[str, Any]:
     params = {
         "latitude": round(lat, 3),
@@ -43,7 +53,7 @@ def get_forecast(lat: float, lon: float, days: int = 4) -> dict[str, Any]:
         "current": ",".join(CURRENT),
         "daily": "sunrise,sunset",
         "timezone": settings.timezone,
-        "forecast_days": max(1, min(days, 7)),
+        **_date_range(days, 7),
         "wind_speed_unit": "kmh",
     }
     payload, meta = fetch_json_cached(source="open-meteo-weather", url=URL, params=params, ttl=settings.weather_ttl)

@@ -1,5 +1,5 @@
 import {
-  AlertTriangle, ArrowLeft, BookmarkCheck, BookmarkPlus, Brain, ChevronDown, Columns3, FlaskConical, Info, MapPin, Moon, Pencil, Sparkles, Trophy, X,
+  AlertTriangle, ArrowLeft, CloudFog, Snowflake, BookmarkCheck, BookmarkPlus, Brain, ChevronDown, Columns3, FlaskConical, Info, MapPin, Moon, Pencil, Sparkles, Trophy, X,
 } from 'lucide-react'
 import { Fragment, useCallback, useEffect, useMemo, useState } from 'react'
 import { Marker, Popup } from 'react-leaflet'
@@ -306,6 +306,15 @@ function TopCard({
         {slot.missing.length > 0 && <span className="chip bg-amber-50 text-amber-700 ring-1 ring-amber-200">Missing: {slot.missing.join(', ')}</span>}
       </div>
       <p className="mt-3 text-sm leading-relaxed text-ink-600">{slot.explanation}</p>
+      {slot.flags.filter((f) => /Fog|Cold/.test(f)).length > 0 && (
+        <div className="mt-3 flex flex-wrap gap-1.5">
+          {slot.flags.filter((f) => /Fog|Cold/.test(f)).map((f) => (
+            <span key={f} className="chip bg-sky-50 text-sky-800 ring-1 ring-sky-200">
+              {f.startsWith('Fog') ? <CloudFog className="h-3 w-3" /> : <Snowflake className="h-3 w-3" />} {f}
+            </span>
+          ))}
+        </div>
+      )}
       <div className="mt-4"><MetricGrid slot={slot} /></div>
       <div className="mt-4"><StationLine slot={slot} /></div>
       <button className="mt-4 flex items-center gap-1 text-xs font-semibold text-sky-700" onClick={() => setOpen((o) => !o)}>

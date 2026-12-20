@@ -15,7 +15,7 @@ station and its distance so users can judge how representative it is.
 from __future__ import annotations
 
 import math
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Any
 from zoneinfo import ZoneInfo
 
@@ -26,6 +26,14 @@ AQ_URL = "https://air-quality-api.open-meteo.com/v1/air-quality"
 AQ_HOURLY = ["pm2_5", "pm10", "us_aqi", "carbon_monoxide", "nitrogen_dioxide", "ozone"]
 
 
+def _date_range(days: int, cap: int) -> dict[str, str]:
+    """Explicit local start/end dates, so cached responses are tied to the calendar
+    day they cover (a "next N days" request made before midnight must not be reused after it)."""
+    today = datetime.now(ZoneInfo(settings.timezone)).date()
+    n = max(1, min(days, cap))
+    return {"start_date": today.isoformat(), "end_date": (today + timedelta(days=n - 1)).isoformat()}
+
+
 def get_model_air_quality(lat: float, lon: float, days: int = 4) -> dict[str, Any]:
     params = {
         "latitude": round(lat, 3),
@@ -33,7 +41,7 @@ def get_model_air_quality(lat: float, lon: float, days: int = 4) -> dict[str, An
         "hourly": ",".join(AQ_HOURLY),
         "current": "pm2_5,pm10,us_aqi",
         "timezone": settings.timezone,
-        "forecast_days": max(1, min(days, 5)),
+        **_date_range(days, 5),
     }
     payload, meta = fetch_json_cached(source="open-meteo-air-quality", url=AQ_URL, params=params, ttl=settings.air_ttl)
     hourly = payload.get("hourly", {})

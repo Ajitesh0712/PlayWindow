@@ -40,7 +40,7 @@ def get_places(lat: float, lon: float, radius_m: int = 3000) -> dict[str, Any]:
     # Round so nearby requests share a cache entry
     qlat, qlon = round(lat, 2), round(lon, 2)
     query = f"""
-[out:json][timeout:10];
+[out:json][timeout:{int(settings.overpass_timeout)}];
 (
   nwr["leisure"="park"]["name"](around:{radius_m},{qlat},{qlon});
   nwr["leisure"~"^(pitch|sports_centre|stadium|track)$"]["name"](around:{radius_m},{qlat},{qlon});
@@ -60,7 +60,7 @@ out center 150;
                 data={"data": query},
                 method="POST",
                 ttl=settings.places_ttl,
-                timeout=12,
+                timeout=settings.overpass_timeout,
             )
             # cache key includes endpoint; fine.
             places = []

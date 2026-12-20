@@ -1,0 +1,36 @@
+PlayWindow demo: voice-over script (read each line while its subtitle is on screen)
+
+
+## 1. About the project
+[00:01] Hi! This is PlayWindow: your outdoor activity, perfectly timed.
+[00:06] In Delhi NCR’s winter, smog builds overnight, mornings are foggy and cold, and the days are short.
+[00:13] Weather apps tell you what the weather is. PlayWindow tells you when and where to go out, for seven activities.
+
+## 2. Demo
+[00:25] I pick an activity, how long it takes, and the day.
+[00:30] Then up to three places to compare: search, click on the map, or use Near Me.
+[00:38] Morning works for me. Find My Best Window.
+[00:43] Every time slot at each place is scored out of 100, with a separate confidence rating so you know how far to trust it.
+[00:54] It explains its pick in plain English, comparing the best window with the rest.
+[01:00] Each option shows temperature, PM2.5, PM10, humidity, wind, rain chance and visibility, plus winter fog and cold warnings.
+[01:08] The breakdown shows exactly how air, temperature, rain, humidity and wind add up, and the nearest monitoring station.
+[01:16] We can see how scores change through the morning, and how the two parks compare.
+[01:23] Any three slots can be compared side by side.
+[01:28] I’ll save the best window to my plans.
+[01:32] Explore shows parks, sports grounds and air-quality stations on an OpenStreetMap map.
+[01:37] The Dashboard shows current conditions, a 24-hour forecast and the best windows coming up.
+[01:44] My Plans keeps saved plans, and Amazon Cognito sign-in ties them to your account.
+
+## 3. Tech stack & architecture
+[01:50] Under the hood: a React and TypeScript frontend with Tailwind, Recharts and Leaflet, and a Python FastAPI backend.
+[01:59] Our own engine scores each slot from live Open-Meteo forecasts with activity-specific weights. No AI invents the numbers.
+
+## 4. How we used AWS
+[02:07] It runs serverless on AWS in Mumbai. API Gateway serves the site and API, and AWS Lambda runs the engine.
+[02:16] DynamoDB stores plans, Cognito handles sign-in, S3 archives forecast data, and IAM keeps access least-privilege.
+[02:22] Everything is defined in one AWS SAM template and deployed through CloudFormation with a single script.
+[02:30] And you can see it live in the footer: running on AWS Lambda, with plans in DynamoDB.
+
+## 5. Learning & growth
+[02:38] We learned infrastructure as code, and to adapt: CloudFront needed account verification, so Lambda serves the site instead.
+[02:46] PlayWindow: because your outdoor activity deserves to be perfectly timed. Thank you!

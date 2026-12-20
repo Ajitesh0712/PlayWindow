@@ -68,12 +68,15 @@ def explain(payload: dict[str, Any]) -> str | None:
     if not is_configured():
         return None
     try:
-        from anthropic import AnthropicBedrockMantle  # imported lazily: optional dependency
+        from anthropic import AnthropicBedrock, AnthropicBedrockMantle  # imported lazily: optional dependency
     except ImportError:
         log.warning("anthropic[bedrock] not installed; using deterministic explanations")
         return None
     try:
-        client = AnthropicBedrockMantle(aws_region=settings.aws_region)
+        if settings.bedrock_client == "runtime":
+            client = AnthropicBedrock(aws_region=settings.aws_region)
+        else:
+            client = AnthropicBedrockMantle(aws_region=settings.aws_region)
         response = client.messages.create(
             model=settings.bedrock_model_id or DEFAULT_MODEL_ID,
             max_tokens=2000,

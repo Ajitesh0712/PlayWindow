@@ -44,8 +44,17 @@ class Settings:
     aws_region: str = os.getenv("AWS_REGION", os.getenv("AWS_DEFAULT_REGION", "ap-south-1"))
     bedrock_enabled: bool = _bool("BEDROCK_ENABLED", False)
     bedrock_model_id: str | None = os.getenv("BEDROCK_MODEL_ID") or None
+    # "mantle" = Claude in Amazon Bedrock Messages endpoint (default);
+    # "runtime" = legacy bedrock-runtime InvokeModel path (use a global./apac. inference-profile model ID).
+    bedrock_client: str = os.getenv("BEDROCK_CLIENT", "mantle").lower()
+    # Amazon Cognito (optional). When set, signed-in users' plans are keyed by their Cognito user id.
+    cognito_user_pool_id: str | None = os.getenv("COGNITO_USER_POOL_ID") or None
+    cognito_client_id: str | None = os.getenv("COGNITO_CLIENT_ID") or None
     plans_table: str | None = os.getenv("PLANS_TABLE") or None  # DynamoDB table name
     archive_bucket: str | None = os.getenv("ARCHIVE_BUCKET") or None  # S3 bucket for raw dataset archive
+
+    overpass_timeout: float = float(os.getenv("OVERPASS_TIMEOUT", "12"))
+    running_on_lambda: bool = bool(os.getenv("AWS_LAMBDA_FUNCTION_NAME"))
 
     user_agent: str = os.getenv("HTTP_USER_AGENT", "PlayWindow/0.1 (outdoor activity planner)")
 

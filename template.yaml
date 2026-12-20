@@ -1,20 +1,44 @@
 AWSTemplateFormatVersion: "2010-09-09"
 Transform: AWS::Serverless-2016-10-31
-Description: PlayWindow API — FastAPI on Lambda behind API Gateway (HTTP API)
+Description: >
+  PlayWindow: outdoor-activity planner. FastAPI on AWS Lambda behind API Gateway,
+  React site served by the same Lambda (or optionally S3 + CloudFront), plans in DynamoDB,
+  sign-in with Amazon Cognito, explanations with Amazon Bedrock, dataset archive in S3.
+  Deploy with ./deploy.sh (it builds the Lambda package into .build/lambda first).
 
 Parameters:
+  BedrockModelId:
+    Type: String
+    Default: anthropic.claude-opus-5-5
+    Description: Claude model ID on Amazon Bedrock.
+  BedrockClient:
+    Type: String
+    Default: mantle
+    AllowedValues: [mantle, runtime]
+    Description: mantle = Claude in Amazon Bedrock Messages endpoint; runtime = legacy InvokeModel.
+  BedrockEnabled:
+    Type: String
+    Default: "false"
+    Description: true = AI explanations with Claude on Amazon Bedrock (billed per use); false = rule-based explanations only.
+    AllowedValues: ["true", "false"]
+  EnableCloudFront:
+    Type: String
+    Default: "false"
+    AllowedValues: ["true", "false"]
+    Description: >
+      true = host the site on S3 + CloudFront. New AWS accounts must be verified by
+      AWS Support before CloudFront can be used; with false the Lambda serves the site.
   DataGovInApiKey:
     Type: String
     NoEcho: true
     Default: ""
-  BedrockModelId:
-    Type: String
-    Default: anthropic.claude-opus-5-5
-  AllowedOrigin:
-    Type: String
-    Default: "*"
+    Description: Optional data.gov.in key for live CPCB station readings.
+
+Conditions:
+  UseCloudFront: !Equals [!Ref EnableCloudFront, "true"]
 
 Resources:
+  # ---------------------------------------------------------------- data
   PlansTable:
     Type: AWS::DynamoDB::Table
     Properties:
@@ -34,29 +58,70 @@ Resources:
         BlockPublicPolicy: true
         IgnorePublicAcls: true
         RestrictPublicBuckets: true
+      LifecycleConfiguration:
+        Rules:
+          - Id: expire-raw-after-90-days
+            Status: Enabled
+            ExpirationInDays: 90
 
+  # ---------------------------------------------------------------- auth
+  UserPool:
+    Type: AWS::Cognito::UserPool
+    Properties:
+      UserPoolName: playwindow-users
+      UsernameAttributes: [email]
+      AutoVerifiedAttributes: [email]
+      AccountRecoverySetting:
+        RecoveryMechanisms:
+          - { Name: verified_email, Priority: 1 }
+      Policies:
+        PasswordPolicy:
+          MinimumLength: 8
+          RequireLowercase: true
+          RequireUppercase: true
+          RequireNumbers: true
+          RequireSymbols: false
+
+  UserPoolClient:
+    Type: AWS::Cognito::UserPoolClient
+    Properties:
+      UserPoolId: !Ref UserPool
+      ClientName: playwindow-web
+      GenerateSecret: false
+      ExplicitAuthFlows: [ALLOW_USER_SRP_AUTH, ALLOW_REFRESH_TOKEN_AUTH]
+      PreventUserExistenceErrors: ENABLED
+
+  # ---------------------------------------------------------------- API
   ApiFunction:
     Type: AWS::Serverless::Function
     Properties:
-      CodeUri: backend/
+      CodeUri: .build/lambda/
       Handler: lambda_handler.handler
       Runtime: python3.13
-      MemorySize: 512
-      Timeout: 29
+      Architectures: [arm64]
+      MemorySize: 1024
+      Timeout: 28
       Environment:
         Variables:
           PLANS_TABLE: !Ref PlansTable
           ARCHIVE_BUCKET: !Ref DatasetBucket
-          BEDROCK_ENABLED: "true"
+          BEDROCK_ENABLED: !Ref BedrockEnabled
           BEDROCK_MODEL_ID: !Ref BedrockModelId
+          BEDROCK_CLIENT: !Ref BedrockClient
           DATA_GOV_IN_API_KEY: !Ref DataGovInApiKey
-          CORS_ORIGINS: !Ref AllowedOrigin
+          COGNITO_USER_POOL_ID: !Ref UserPool
+          COGNITO_CLIENT_ID: !Ref UserPoolClient
+          OVERPASS_TIMEOUT: "7"
       Policies:
         - DynamoDBCrudPolicy: { TableName: !Ref PlansTable }
         - S3WritePolicy: { BucketName: !Ref DatasetBucket }
         - Statement:
-            - Effect: Allow
-              Action: [bedrock:InvokeModel, bedrock:InvokeModelWithResponseStream]
+            - Sid: ClaudeOnBedrock
+              Effect: Allow
+              Action:
+                - bedrock-mantle:CreateInference
+                - bedrock:InvokeModel
+                - bedrock:InvokeModelWithResponseStream
               Resource: "*"
       Events:
         Api:
@@ -65,6 +130,129 @@ Resources:
             Path: /{proxy+}
             Method: ANY
 
+  ApiLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub /aws/lambda/${ApiFunction}
+      RetentionInDays: 14
+
+  # ---------------------------------------------------------------- website
+  SiteBucket:
+    Condition: UseCloudFront
+    Type: AWS::S3::Bucket
+    Properties:
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        BlockPublicPolicy: true
+        IgnorePublicAcls: true
+        RestrictPublicBuckets: true
+
+  SiteOriginAccessControl:
+    Condition: UseCloudFront
+    Type: AWS::CloudFront::OriginAccessControl
+    Properties:
+      OriginAccessControlConfig:
+        Name: !Sub ${AWS::StackName}-site-oac
+        OriginAccessControlOriginType: s3
+        SigningBehavior: always
+        SigningProtocol: sigv4
+
+  # Send client-side routes (/plan, /results, …) to index.html; files pass through.
+  SpaRewriteFunction:
+    Condition: UseCloudFront
+    Type: AWS::CloudFront::Function
+    Properties:
+      Name: !Sub ${AWS::StackName}-spa-rewrite
+      AutoPublish: true
+      FunctionConfig:
+        Comment: Rewrite SPA routes to index.html
+        Runtime: cloudfront-js-2.0
+      FunctionCode: |
+        function handler(event) {
+          var r = event.request;
+          if (r.uri.indexOf('.') === -1) { r.uri = '/index.html'; }
+          return r;
+        }
+
+  Distribution:
+    Condition: UseCloudFront
+    Type: AWS::CloudFront::Distribution
+    Properties:
+      DistributionConfig:
+        Enabled: true
+        Comment: PlayWindow
+        HttpVersion: http2and3
+        PriceClass: PriceClass_200
+        DefaultRootObject: index.html
+        Origins:
+          - Id: site
+            DomainName: !GetAtt SiteBucket.RegionalDomainName
+            OriginAccessControlId: !GetAtt SiteOriginAccessControl.Id
+            S3OriginConfig: { OriginAccessIdentity: "" }
+          - Id: api
+            DomainName: !Sub ${ServerlessHttpApi}.execute-api.${AWS::Region}.amazonaws.com
+            CustomOriginConfig:
+              OriginProtocolPolicy: https-only
+              OriginSSLProtocols: [TLSv1.2]
+              OriginReadTimeout: 30
+        DefaultCacheBehavior:
+          TargetOriginId: site
+          ViewerProtocolPolicy: redirect-to-https
+          Compress: true
+          CachePolicyId: 658327ea-f89d-4fab-a63d-7e88639e58f6   # Managed-CachingOptimized
+          FunctionAssociations:
+            - EventType: viewer-request
+              FunctionARN: !GetAtt SpaRewriteFunction.FunctionMetadata.FunctionARN
+        CacheBehaviors:
+          - PathPattern: /config.json
+            TargetOriginId: api
+            ViewerProtocolPolicy: redirect-to-https
+            CachePolicyId: 4135ea2d-6df8-44a3-9df3-4b5a84be39ad          # Managed-CachingDisabled
+          - PathPattern: /api/*
+            TargetOriginId: api
+            ViewerProtocolPolicy: https-only
+            AllowedMethods: [GET, HEAD, OPTIONS, PUT, PATCH, POST, DELETE]
+            Compress: true
+            CachePolicyId: 4135ea2d-6df8-44a3-9df3-4b5a84be39ad          # Managed-CachingDisabled
+            OriginRequestPolicyId: b689b0a8-53d0-40ab-baf2-68738e2966ac  # Managed-AllViewerExceptHostHeader
+
+  SiteBucketPolicy:
+    Condition: UseCloudFront
+    Type: AWS::S3::BucketPolicy
+    Properties:
+      Bucket: !Ref SiteBucket
+      PolicyDocument:
+        Statement:
+          - Sid: AllowCloudFrontRead
+            Effect: Allow
+            Principal: { Service: cloudfront.amazonaws.com }
+            Action: s3:GetObject
+            Resource: !Sub ${SiteBucket.Arn}/*
+            Condition:
+              StringEquals:
+                AWS:SourceArn: !Sub arn:aws:cloudfront::${AWS::AccountId}:distribution/${Distribution}
+
 Outputs:
+  SiteUrl:
+    Value: !If
+      - UseCloudFront
+      - !Sub https://${Distribution.DomainName}
+      - !Sub https://${ServerlessHttpApi}.execute-api.${AWS::Region}.amazonaws.com
   ApiUrl:
-    Value: !Sub "https://${ServerlessHttpApi}.execute-api.${AWS::Region}.amazonaws.com"
+    Value: !Sub https://${ServerlessHttpApi}.execute-api.${AWS::Region}.amazonaws.com
+  SiteBucketName:
+    Condition: UseCloudFront
+    Value: !Ref SiteBucket
+  DistributionId:
+    Condition: UseCloudFront
+    Value: !Ref Distribution
+  UserPoolId:
+    Value: !Ref UserPool
+  UserPoolClientId:
+    Value: !Ref UserPoolClient
+  PlansTableName:
+    Value: !Ref PlansTable
+  DatasetBucketName:
+    Value: !Ref DatasetBucket
+  FunctionName:
+    Value: !Ref ApiFunction
